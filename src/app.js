@@ -58,7 +58,7 @@ app.get("/api/me/redemptions", requireUser, async (req, res) => {
   res.json(docs.map(publicRedemption));
 });
 app.post("/api/me/redemptions", requireUser, rateLimiter(20, 10 * 60_000), async (req, res) => {
-  const redemption = await redeemPoints(req.user._id, req.body?.points, req.body?.note ?? "");
+  const redemption = await redeemPoints(req.user._id, req.body?.points, req.body?.note ?? "", req.body?.paymentMethod, req.body?.accountNumber);
   res.status(201).json({ redemption, user: await publicUser(req.user) });
 });
 
@@ -184,7 +184,7 @@ app.delete("/api/admin/submissions/:id", requireAdmin, async (req, res) => {
     if (doc.userId) {
       const user = await lockWallet(doc.userId, session);
       if (doc.status === "approved" && (await earnedPoints(doc.userId, session)) - doc.pointsAwarded < (user?.redeemedPoints || 0))
-        throw requestError(409, "এই জমার পয়েন্ট রিডিম করা হয়েছে। মুছে ফেললে ব্যালেন্স ঋণাত্মক হবে।");
+        throw requestError(409, "এই জমার টাকা উত্তোলন করা হয়েছে। মুছে ফেললে ব্যালেন্স ঋণাত্মক হবে।");
     }
     await doc.deleteOne({ session });
   });
@@ -206,7 +206,7 @@ app.post("/api/admin/redemptions/:id/review", requireAdmin, async (req, res) => 
 });
 
 app.use((err, req, res, _next) => {
-  if (err.code === 11000) return res.status(409).json({ error: req.path === "/api/auth/signup" ? "এই ইমেইলে ইতিমধ্যে অ্যাকাউন্ট আছে" : "এই ইমেইল ইতিমধ্যে জমা হয়েছে। আবার পয়েন্ট যোগ হবে না।" });
+  if (err.code === 11000) return res.status(409).json({ error: req.path === "/api/auth/signup" ? "এই ইমেইলে ইতিমধ্যে অ্যাকাউন্ট আছে" : "এই ইমেইল ইতিমধ্যে জমা হয়েছে। আবার টাকা যোগ হবে না।" });
   if (err instanceof mongoose.Error.CastError) return res.status(400).json({ error: "Invalid ID" });
   if (err.type === "entity.parse.failed") return res.status(400).json({ error: "Invalid JSON" });
   if (err.status && err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message });

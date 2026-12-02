@@ -7,6 +7,7 @@ import { config } from "../src/config.js";
 import { Redemption, Session, Submission, User } from "../src/models.js";
 import { hashPassword } from "../src/auth.js";
 import { encrypt } from "../src/crypto.js";
+import { redeemPoints } from "../src/redemptions.js";
 
 test("redemptions enforce minimum, ownership, atomic balances, refunds and admin review", async () => {
   const testDb = `otp_redeem_test_${Date.now()}_${process.pid}`;
@@ -27,7 +28,7 @@ test("redemptions enforce minimum, ownership, atomic balances, refunds and admin
     const employee = await signup("wallet@example.com");
     const other = await signup("private@example.com");
     const cookie = employee.cookie;
-    const redeem = (points, extra = {}) => request("/api/me/redemptions", { method: "POST", cookie, body: { points, ...extra } });
+    const redeem = (points, extra = {}) => request("/api/me/redemptions", { method: "POST", cookie, body: { points, paymentMethod: "bkash", accountNumber: "01712345678", ...extra } });
     const balance = async () => (await request("/api/auth/me", { cookie })).data.user;
     assert.equal((await request("/api/me/redemptions")).status, 401);
     assert.equal((await request("/api/me/redemptions", { method: "POST", body: { points: 100 } })).status, 401);
@@ -48,19 +49,35 @@ test("redemptions enforce minimum, ownership, atomic balances, refunds and admin
       assert.equal((await request(`/api/admin/submissions/${submission._id}/approve`, { method: "POST", cookie: admin.cookie })).status, 200);
     }
     assert.equal((await balance()).points, 100);
+    for (const extra of [
+      { paymentMethod: undefined }, { paymentMethod: "bank" },
+      { accountNumber: undefined }, { accountNumber: 1712345678 },
+      { accountNumber: "0171234567" }, { accountNumber: "017123456789" },
+      { accountNumber: "02712345678" }, { accountNumber: "0171234567x" },
+    ]) {
+      const details = { paymentMethod: "bkash", accountNumber: "01712345678", ...extra };
+      await assert.rejects(() => redeemPoints(owner, 100, "", details.paymentMethod, details.accountNumber), { status: 400 });
+    }
+    assert.equal((await redeem(100, { paymentMethod: "bank" })).status, 400);
+    assert.equal((await redeem(100, { accountNumber: "0171234567x" })).status, 400);
+    assert.equal((await balance()).points, 100, "invalid payout details must not reserve money");
     const races = await Promise.all([redeem(100, { note: "  private note  ", status: "completed" }), redeem(100, { note: "  private note  " })]);
     assert.deepEqual(races.map((result) => result.status).sort(), [201, 400]);
     const result = races.find((entry) => entry.status === 201);
     const id = result.data.redemption.id;
     assert.equal(result.data.redemption.status, "pending");
     assert.equal(result.data.redemption.note, "private note");
+    assert.equal(result.data.redemption.paymentMethod, "bkash");
+    assert.equal(result.data.redemption.accountNumber, "01712345678");
     assert.equal(result.data.user.points, 0);
     assert.equal(result.data.user.redeemedPoints, 100);
     assert.equal((await balance()).earnedPoints, 100);
     assert.equal((await redeem(100)).status, 400);
     assert.equal(await Redemption.countDocuments({ userId: owner }), 1);
     assert.deepEqual((await request("/api/me/redemptions", { cookie: other.cookie })).data, []);
-    assert.equal((await request("/api/me/redemptions", { cookie })).data.length, 1);
+    const privateHistory = (await request("/api/me/redemptions", { cookie })).data;
+    assert.equal(privateHistory.length, 1);
+    assert.equal(privateHistory[0].accountNumber, "01712345678");
     assert.equal((await request("/api/admin/redemptions", { cookie })).status, 403);
     const review = (status, sessionCookie = admin.cookie, redemptionId = id) => request(`/api/admin/redemptions/${redemptionId}/review`, { method: "POST", cookie: sessionCookie, body: { status } });
     assert.equal((await review("rejected", other.cookie)).status, 403);
@@ -86,6 +103,8 @@ test("redemptions enforce minimum, ownership, atomic balances, refunds and admin
     const adminHistory = await request("/api/admin/redemptions", { cookie: admin.cookie });
     assert.equal(adminHistory.data.length, 2);
     assert.equal(adminHistory.data[0].email, "wallet@example.com");
+    assert.equal(adminHistory.data[0].paymentMethod, "bkash");
+    assert.equal(adminHistory.data[0].accountNumber, "01712345678");
     assert.equal("passwordHash" in adminHistory.data[0], false);
     // Deleting an approved submission and spending its points must serialize too.
     const otherOwner = new mongoose.Types.ObjectId(other.data.user.id);
@@ -94,7 +113,7 @@ test("redemptions enforce minimum, ownership, atomic balances, refunds and admin
       status: "approved", pointsAwarded: 25,
     })));
     const [spend, deletion] = await Promise.all([
-      request("/api/me/redemptions", { method: "POST", cookie: other.cookie, body: { points: 125 } }),
+      request("/api/me/redemptions", { method: "POST", cookie: other.cookie, body: { points: 125, paymentMethod: "bkash", accountNumber: "01812345678" } }),
       request(`/api/admin/submissions/${otherSubmissions[0]._id}`, { method: "DELETE", cookie: admin.cookie }),
     ]);
     assert.ok((spend.status === 201 && deletion.status === 409) || (spend.status === 400 && deletion.status === 200));

@@ -46,6 +46,8 @@ const userSchema = new mongoose.Schema({
 const redemptionSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
   points: { type: Number, required: true, min: 100 },
+  paymentMethod: { type: String, enum: ["", "bkash"], default: "" },
+  accountNumber: { type: String, default: "", maxlength: 11 },
   note: { type: String, default: "", maxlength: 500 },
   status: { type: String, enum: ["pending", "completed", "rejected"], default: "pending" },
   reviewedAt: { type: Date, default: null },
