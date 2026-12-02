@@ -41,9 +41,18 @@ export const config = {
   accounts: parseAccounts(required("GMAIL_ACCOUNTS")),
   // Only OTPs younger than this are shown on the public page
   otpVisibleMinutes: Number(process.env.OTP_VISIBLE_MINUTES || 30),
-  // Only mail from these senders is ever parsed (protects your other mail)
-  allowedSenders: (process.env.OTP_ALLOWED_SENDERS ||
-    "noreply@google.com,no-reply@accounts.google.com,accounts-noreply@google.com")
-    .split(",")
-    .map((s) => s.trim().toLowerCase()),
+  // Mail is only parsed if it comes from one of these senders (protects your other mail).
+  // Any address @accounts.google.com is also accepted (see otpParser.isAllowedSender).
+  // OTP_TEST_SENDERS adds temporary extra addresses for testing — delete that env line to remove them.
+  allowedSenders: [
+    ...(
+      process.env.OTP_ALLOWED_SENDERS ||
+      "noreply@google.com,no-reply@accounts.google.com,accounts-noreply@google.com"
+    ).split(","),
+    ...(process.env.OTP_TEST_SENDERS || "").split(","),
+  ]
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean),
+  // Set DEBUG_MAIL=1 to log every fetched mail and why it was kept/skipped
+  debugMail: !!process.env.DEBUG_MAIL,
 };

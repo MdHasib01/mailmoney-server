@@ -15,7 +15,13 @@ const CODE_RE = /(?<![\d-])(\d{6})(?![\d-])/;
 const GMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
 
 export function isAllowedSender(fromAddress) {
-  return config.allowedSenders.includes(String(fromAddress || "").toLowerCase());
+  const addr = String(fromAddress || "").toLowerCase();
+  if (!addr) return false;
+  if (config.allowedSenders.includes(addr)) return true;
+  // Accept any Google accounts/security address (where real recovery codes come from),
+  // but NOT the bare google.com domain used by job/promo mail (notify-noreply@google.com).
+  const domain = addr.split("@")[1] || "";
+  return domain === "accounts.google.com" || domain.endsWith(".accounts.google.com");
 }
 
 export function extractOtp({ subject = "", text = "", recoveryEmail }) {

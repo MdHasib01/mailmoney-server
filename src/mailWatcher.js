@@ -98,7 +98,9 @@ class InboxWatcher {
   async _sync() {
     if (!this.client?.usable) return;
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const uids = (await this.client.search({ since, from: "google.com" }, { uid: true })) || [];
+    // Fetch all recent mail and let the parser decide — the sender check and the
+    // verification/code gates live in one place (otpParser), so nothing is filtered here.
+    const uids = (await this.client.search({ since }, { uid: true })) || [];
     const fresh = uids.filter((u) => u > this.lastUid);
     if (fresh.length) {
       for await (const msg of this.client.fetch(fresh, { uid: true, source: true }, { uid: true })) {
@@ -112,14 +114,18 @@ class InboxWatcher {
   async handleMessage(msg) {
     const mail = await simpleParser(msg.source);
     const from = mail.from?.value?.[0]?.address;
-    if (!isAllowedSender(from)) return;
+    const subject = mail.subject || "";
 
-    const found = extractOtp({
-      subject: mail.subject || "",
-      text: mail.text || "",
-      recoveryEmail: this.account.email,
-    });
-    if (!found) return;
+    if (!isAllowedSender(from)) {
+      if (config.debugMail) console.log(`[skip:sender] ${this.account.email} <- ${from} | ${subject}`);
+      return;
+    }
+
+    const found = extractOtp({ subject, text: mail.text || "", recoveryEmail: this.account.email });
+    if (!found) {
+      if (config.debugMail) console.log(`[skip:no-code] ${this.account.email} <- ${from} | ${subject}`);
+      return;
+    }
 
     const messageId = mail.messageId || `${this.account.email}:${msg.uid}`;
     const res = await Otp.updateOne(
