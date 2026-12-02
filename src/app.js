@@ -2,11 +2,12 @@ import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
 import { config } from "./config.js";
-import { Otp, Submission, User } from "./models.js";
+import { Otp, Submission, User, Redemption } from "./models.js";
 import { encrypt, decrypt, safeEqual } from "./crypto.js";
 import { watcherStatus, toPublicOtp } from "./mailWatcher.js";
 import { EMAIL_RE, normalizeEmail, hashPassword, verifyPassword, createSession, logout, requireUser, publicUser, rateLimiter } from "./auth.js";
 import { POINTS_PER_SUBMISSION, publicSubmission, submissionTotals } from "./submissions.js";
+import { earnedPoints, lockWallet, publicRedemption, redeemPoints, requestError, reviewRedemption } from "./redemptions.js";
 
 export const app = express();
 app.set("trust proxy", 1);
@@ -50,6 +51,15 @@ app.get("/api/auth/me", requireUser, async (req, res) => res.json({ user: await 
 app.get("/api/me/submissions", requireUser, async (req, res) => {
   const docs = await Submission.find({ userId: req.user._id }).sort({ createdAt: -1 }).select("userId email recoveryEmail pointsAwarded status approvedAt createdAt").lean();
   res.json(docs.map(publicSubmission));
+});
+
+app.get("/api/me/redemptions", requireUser, async (req, res) => {
+  const docs = await Redemption.find({ userId: req.user._id }).sort({ createdAt: -1 }).lean();
+  res.json(docs.map(publicRedemption));
+});
+app.post("/api/me/redemptions", requireUser, rateLimiter(20, 10 * 60_000), async (req, res) => {
+  const redemption = await redeemPoints(req.user._id, req.body?.points, req.body?.note ?? "");
+  res.status(201).json({ redemption, user: await publicUser(req.user) });
 });
 
 const recoveryEmails = config.accounts.map((a) => a.email);
@@ -121,7 +131,7 @@ app.get("/api/admin/users", requireAdmin, async (_req, res) => {
       { $match: { $expr: { $eq: ["$userId", "$$userId"] } } },
       submissionTotals,
     ], as: "stats" } },
-    { $project: { name: 1, email: 1, role: 1, createdAt: 1, points: { $ifNull: [{ $arrayElemAt: ["$stats.points", 0] }, 0] }, pendingPoints: { $ifNull: [{ $arrayElemAt: ["$stats.pendingPoints", 0] }, 0] }, submissionCount: { $ifNull: [{ $arrayElemAt: ["$stats.submissionCount", 0] }, 0] } } },
+    { $project: { name: 1, email: 1, role: 1, createdAt: 1, earnedPoints: { $ifNull: [{ $arrayElemAt: ["$stats.points", 0] }, 0] }, redeemedPoints: { $ifNull: ["$redeemedPoints", 0] }, points: { $subtract: [{ $ifNull: [{ $arrayElemAt: ["$stats.points", 0] }, 0] }, { $ifNull: ["$redeemedPoints", 0] }] }, pendingPoints: { $ifNull: [{ $arrayElemAt: ["$stats.pendingPoints", 0] }, 0] }, submissionCount: { $ifNull: [{ $arrayElemAt: ["$stats.submissionCount", 0] }, 0] } } },
   ]);
   res.json(users.map(({ _id, ...user }) => ({ id: String(_id), ...user })));
 });
@@ -150,22 +160,34 @@ app.get("/api/admin/submissions", requireAdmin, async (_req, res) => {
 });
 
 app.post("/api/admin/submissions/:id/approve", requireAdmin, async (req, res) => {
-  // One atomic transition, so retries and simultaneous approvals never award extra points.
-  let submission = await Submission.findOneAndUpdate(
-    { _id: req.params.id, userId: { $type: "objectId" }, status: { $ne: "approved" } },
-    { $set: { status: "approved", pointsAwarded: POINTS_PER_SUBMISSION, approvedAt: new Date(), approvedBy: req.user?._id || null } },
-    { returnDocument: "after", runValidators: true }
-  ).lean();
-  if (!submission) {
-    submission = await Submission.findById(req.params.id).lean();
-    if (!submission) return res.status(404).json({ error: "জমাটি পাওয়া যায়নি" });
-    if (!submission.userId) return res.status(400).json({ error: "এই পুরোনো জমার সাথে কোনো ব্যবহারকারী যুক্ত নেই" });
-  }
+  const submission = await mongoose.connection.transaction(async (session) => {
+    const doc = await Submission.findById(req.params.id).session(session);
+    if (!doc) throw requestError(404, "জমাটি পাওয়া যায়নি");
+    if (!doc.userId) throw requestError(400, "এই পুরোনো জমার সাথে কোনো ব্যবহারকারী যুক্ত নেই");
+    await lockWallet(doc.userId, session);
+    if (doc.status !== "approved") {
+      doc.status = "approved";
+      doc.pointsAwarded = POINTS_PER_SUBMISSION;
+      doc.approvedAt = new Date();
+      doc.approvedBy = req.user?._id || null;
+      await doc.save({ session });
+    }
+    return doc;
+  });
   res.json({ ok: true, submission: publicSubmission(submission) });
 });
 
 app.delete("/api/admin/submissions/:id", requireAdmin, async (req, res) => {
-  await Submission.deleteOne({ _id: req.params.id });
+  await mongoose.connection.transaction(async (session) => {
+    const doc = await Submission.findById(req.params.id).session(session);
+    if (!doc) return;
+    if (doc.userId) {
+      const user = await lockWallet(doc.userId, session);
+      if (doc.status === "approved" && (await earnedPoints(doc.userId, session)) - doc.pointsAwarded < (user?.redeemedPoints || 0))
+        throw requestError(409, "এই জমার পয়েন্ট রিডিম করা হয়েছে। মুছে ফেললে ব্যালেন্স ঋণাত্মক হবে।");
+    }
+    await doc.deleteOne({ session });
+  });
   res.json({ ok: true });
 });
 
@@ -174,10 +196,20 @@ app.get("/api/admin/otps", requireAdmin, async (_req, res) => {
   res.json(docs.map(toPublicOtp));
 });
 
+app.get("/api/admin/redemptions", requireAdmin, async (_req, res) => {
+  const docs = await Redemption.find().sort({ createdAt: -1 }).populate("userId", "name email").lean();
+  res.json(docs.map((doc) => ({ ...publicRedemption(doc), name: doc.userId?.name || "", email: doc.userId?.email || "" })));
+});
+app.post("/api/admin/redemptions/:id/review", requireAdmin, async (req, res) => {
+  const redemption = await reviewRedemption(req.params.id, req.body?.status, req.user?._id);
+  res.json({ redemption });
+});
+
 app.use((err, req, res, _next) => {
   if (err.code === 11000) return res.status(409).json({ error: req.path === "/api/auth/signup" ? "এই ইমেইলে ইতিমধ্যে অ্যাকাউন্ট আছে" : "এই ইমেইল ইতিমধ্যে জমা হয়েছে। আবার পয়েন্ট যোগ হবে না।" });
   if (err instanceof mongoose.Error.CastError) return res.status(400).json({ error: "Invalid ID" });
   if (err.type === "entity.parse.failed") return res.status(400).json({ error: "Invalid JSON" });
+  if (err.status && err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message });
   console.error(err);
   res.status(500).json({ error: "Server error" });
 });

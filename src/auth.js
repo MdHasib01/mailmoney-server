@@ -61,12 +61,15 @@ export async function requireUser(req, res, next) {
 }
 
 export async function publicUser(user) {
+  // Read the current wallet; request authentication may predate a redemption.
+  const wallet = await User.findById(user._id).select("redeemedPoints").lean();
   const [stats] = await Submission.aggregate([
     { $match: { userId: user._id } },
     submissionTotals,
   ]);
   return { id: String(user._id), name: user.name, email: user.email, role: user.role,
-    createdAt: user.createdAt, points: stats?.points || 0, pendingPoints: stats?.pendingPoints || 0, submissionCount: stats?.submissionCount || 0 };
+    createdAt: user.createdAt, points: (stats?.points || 0) - (wallet?.redeemedPoints || 0), earnedPoints: stats?.points || 0,
+    redeemedPoints: wallet?.redeemedPoints || 0, pendingPoints: stats?.pendingPoints || 0, submissionCount: stats?.submissionCount || 0 };
 }
 
 export function rateLimiter(max, windowMs) {

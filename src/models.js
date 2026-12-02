@@ -39,6 +39,17 @@ const userSchema = new mongoose.Schema({
   email: { type: String, required: true, lowercase: true, trim: true, unique: true },
   passwordHash: { type: String, required: true, select: false },
   role: { type: String, enum: ["user", "admin"], default: "user" },
+  redeemedPoints: { type: Number, default: 0, min: 0 },
+  walletRevision: { type: Number, default: 0 },
+}, { timestamps: true });
+
+const redemptionSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  points: { type: Number, required: true, min: 100 },
+  note: { type: String, default: "", maxlength: 500 },
+  status: { type: String, enum: ["pending", "completed", "rejected"], default: "pending" },
+  reviewedAt: { type: Date, default: null },
+  reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
 }, { timestamps: true });
 
 const sessionSchema = new mongoose.Schema({
@@ -51,3 +62,4 @@ export const Otp = mongoose.model("Otp", otpSchema);
 export const Submission = mongoose.model("Submission", submissionSchema);
 export const User = mongoose.model("User", userSchema);
 export const Session = mongoose.model("Session", sessionSchema);
+export const Redemption = mongoose.model("Redemption", redemptionSchema);
