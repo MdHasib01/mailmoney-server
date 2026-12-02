@@ -5,7 +5,7 @@ import { config } from "./config.js";
 import { User } from "./models.js";
 import { EMAIL_RE, normalizeEmail, hashPassword } from "./auth.js";
 
-const email = normalizeEmail(process.argv[2] || "admin@nukta.local");
+const email = normalizeEmail(process.argv[2] || "admin@mailmoney.local");
 const credentialsFile = new URL("../admin-credentials.local.txt", import.meta.url);
 let wroteFile = false;
 let created = false;

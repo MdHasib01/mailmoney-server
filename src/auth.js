@@ -5,7 +5,7 @@ import { config } from "./config.js";
 import { submissionTotals } from "./submissions.js";
 
 const scrypt = promisify(scryptCallback);
-const COOKIE = "nukta_session";
+const COOKIE = "mailmoney_session";
 const SESSION_MS = 7 * 24 * 60 * 60_000;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const normalizeEmail = (value) => typeof value === "string" ? value.trim().toLowerCase() : "";

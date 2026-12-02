@@ -61,7 +61,7 @@ test("authentication, submission ownership, points and admin permissions", async
     assert.equal((await request("/api/otps")).status, 401);
     assert.equal((await request("/api/me/submissions")).status, 401);
     assert.equal((await connectSocket()).status, 401);
-    assert.equal((await connectSocket("nukta_session=invalid")).status, 401);
+    assert.equal((await connectSocket("mailmoney_session=invalid")).status, 401);
     assert.equal((await signup("invalid")).status, 400);
     const first = await signup(" Worker@Example.com ", { role: "admin", points: 9999 });
     assert.equal(first.status, 201);
