@@ -16,6 +16,8 @@ const otpSchema = new mongoose.Schema(
 
 const submissionSchema = new mongoose.Schema(
   {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", index: true },
+    pointsAwarded: { type: Number, default: 0 },
     name: { type: String, default: "" },
     email: { type: String, required: true, lowercase: true, trim: true, index: true },
     // AES-256-GCM encrypted, never returned by public endpoints
@@ -26,5 +28,23 @@ const submissionSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Legacy submissions have no owner and remain untouched. New accounts can only be credited once.
+submissionSchema.index({ email: 1 }, { name: "credited_email_unique", unique: true, partialFilterExpression: { userId: { $type: "objectId" } } });
+
+const userSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: 100 },
+  email: { type: String, required: true, lowercase: true, trim: true, unique: true },
+  passwordHash: { type: String, required: true, select: false },
+  role: { type: String, enum: ["user", "admin"], default: "user" },
+}, { timestamps: true });
+
+const sessionSchema = new mongoose.Schema({
+  tokenHash: { type: String, required: true, unique: true },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  expiresAt: { type: Date, required: true, expires: 0 },
+});
+
 export const Otp = mongoose.model("Otp", otpSchema);
 export const Submission = mongoose.model("Submission", submissionSchema);
+export const User = mongoose.model("User", userSchema);
+export const Session = mongoose.model("Session", sessionSchema);

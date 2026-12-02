@@ -36,6 +36,8 @@ export const config = {
     .split(",")
     .map((s) => s.trim()),
   adminToken: required("ADMIN_TOKEN"),
+  cookieSecure: process.env.COOKIE_SECURE === "true" || process.env.NODE_ENV === "production",
+  cookieSameSite: process.env.COOKIE_SAME_SITE === "none" ? "None" : "Lax",
   encryptionKey: Buffer.from(encryptionKey, "hex"),
   recoveryPhone: process.env.RECOVERY_PHONE || "",
   accounts: parseAccounts(required("GMAIL_ACCOUNTS")),
