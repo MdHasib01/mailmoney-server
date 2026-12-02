@@ -2,6 +2,7 @@ import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash } fr
 import { promisify } from "node:util";
 import { Session, User, Submission } from "./models.js";
 import { config } from "./config.js";
+import { submissionTotals } from "./submissions.js";
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = "nukta_session";
@@ -44,23 +45,28 @@ export async function logout(req, res) {
   res.json({ ok: true });
 }
 
-export async function requireUser(req, res, next) {
+export async function getAuthenticatedSession(req) {
   const token = requestToken(req);
-  if (!/^[a-f0-9]{64}$/.test(token)) return res.status(401).json({ error: "প্রথমে লগইন করুন" });
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
   const session = await Session.findOne({ tokenHash: tokenHash(token), expiresAt: { $gt: new Date() } }).lean();
   const user = session && await User.findById(session.userId).lean();
-  if (!user) return res.status(401).json({ error: "সেশনের মেয়াদ শেষ। আবার লগইন করুন" });
-  req.user = user;
+  return user ? { session, user } : null;
+}
+
+export async function requireUser(req, res, next) {
+  const authenticated = await getAuthenticatedSession(req);
+  if (!authenticated) return res.status(401).json({ error: "প্রথমে লগইন করুন" });
+  req.user = authenticated.user;
   next();
 }
 
 export async function publicUser(user) {
   const [stats] = await Submission.aggregate([
     { $match: { userId: user._id } },
-    { $group: { _id: null, points: { $sum: "$pointsAwarded" }, submissionCount: { $sum: 1 } } },
+    submissionTotals,
   ]);
   return { id: String(user._id), name: user.name, email: user.email, role: user.role,
-    createdAt: user.createdAt, points: stats?.points || 0, submissionCount: stats?.submissionCount || 0 };
+    createdAt: user.createdAt, points: stats?.points || 0, pendingPoints: stats?.pendingPoints || 0, submissionCount: stats?.submissionCount || 0 };
 }
 
 export function rateLimiter(max, windowMs) {

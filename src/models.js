@@ -18,6 +18,9 @@ const submissionSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", index: true },
     pointsAwarded: { type: Number, default: 0 },
+    status: { type: String, enum: ["pending", "approved"], default: "pending" },
+    approvedAt: { type: Date, default: null },
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     name: { type: String, default: "" },
     email: { type: String, required: true, lowercase: true, trim: true, index: true },
     // AES-256-GCM encrypted, never returned by public endpoints

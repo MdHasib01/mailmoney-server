@@ -6,6 +6,7 @@ import { Otp, Submission, User } from "./models.js";
 import { encrypt, decrypt, safeEqual } from "./crypto.js";
 import { watcherStatus, toPublicOtp } from "./mailWatcher.js";
 import { EMAIL_RE, normalizeEmail, hashPassword, verifyPassword, createSession, logout, requireUser, publicUser, rateLimiter } from "./auth.js";
+import { POINTS_PER_SUBMISSION, publicSubmission, submissionTotals } from "./submissions.js";
 
 export const app = express();
 app.set("trust proxy", 1);
@@ -47,8 +48,8 @@ app.post("/api/auth/login", authLimit, async (req, res) => {
 app.post("/api/auth/logout", logout);
 app.get("/api/auth/me", requireUser, async (req, res) => res.json({ user: await publicUser(req.user) }));
 app.get("/api/me/submissions", requireUser, async (req, res) => {
-  const docs = await Submission.find({ userId: req.user._id }).sort({ createdAt: -1 }).select("email recoveryEmail pointsAwarded createdAt").lean();
-  res.json(docs.map((d) => ({ id: String(d._id), email: d.email, recoveryEmail: d.recoveryEmail, pointsAwarded: d.pointsAwarded, createdAt: d.createdAt })));
+  const docs = await Submission.find({ userId: req.user._id }).sort({ createdAt: -1 }).select("userId email recoveryEmail pointsAwarded status approvedAt createdAt").lean();
+  res.json(docs.map(publicSubmission));
 });
 
 const recoveryEmails = config.accounts.map((a) => a.email);
@@ -57,7 +58,9 @@ const recoveryEmails = config.accounts.map((a) => a.email);
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 
-app.get("/api/config", (_req, res) => {
+// ---------- Signed-in recovery workspace ----------
+
+app.get("/api/config", requireUser, (_req, res) => {
   res.json({
     recoveryPhone: config.recoveryPhone,
     otpVisibleMinutes: config.otpVisibleMinutes,
@@ -68,7 +71,7 @@ app.get("/api/config", (_req, res) => {
   });
 });
 
-app.get("/api/otps", async (_req, res) => {
+app.get("/api/otps", requireUser, async (_req, res) => {
   const since = new Date(Date.now() - config.otpVisibleMinutes * 60_000);
   const docs = await Otp.find({ receivedAt: { $gte: since } })
     .sort({ receivedAt: -1 })
@@ -89,14 +92,15 @@ app.post("/api/submissions", requireUser, rateLimiter(10, 10 * 60_000), async (r
 
   const submission = await Submission.create({
     userId: req.user._id,
-    pointsAwarded: 25,
+    pointsAwarded: 0,
+    status: "pending",
     name: req.user.name,
     email,
     passwordEnc: encrypt(password),
     recoveryEmail,
     ip: req.ip,
   });
-  res.status(201).json({ ok: true, pointsAwarded: 25, submission: { id: String(submission._id), email, recoveryEmail, pointsAwarded: 25, createdAt: submission.createdAt }, user: await publicUser(req.user) });
+  res.status(201).json({ ok: true, pointsAwarded: 0, pendingPoints: POINTS_PER_SUBMISSION, submission: publicSubmission(submission), user: await publicUser(req.user) });
 });
 
 // ---------- Admin (admin session, or legacy x-admin-token for API compatibility) ----------
@@ -115,9 +119,9 @@ app.get("/api/admin/users", requireAdmin, async (_req, res) => {
     { $sort: { createdAt: -1 } },
     { $lookup: { from: Submission.collection.name, let: { userId: "$_id" }, pipeline: [
       { $match: { $expr: { $eq: ["$userId", "$$userId"] } } },
-      { $group: { _id: null, points: { $sum: "$pointsAwarded" }, submissionCount: { $sum: 1 } } },
+      submissionTotals,
     ], as: "stats" } },
-    { $project: { name: 1, email: 1, role: 1, createdAt: 1, points: { $ifNull: [{ $arrayElemAt: ["$stats.points", 0] }, 0] }, submissionCount: { $ifNull: [{ $arrayElemAt: ["$stats.submissionCount", 0] }, 0] } } },
+    { $project: { name: 1, email: 1, role: 1, createdAt: 1, points: { $ifNull: [{ $arrayElemAt: ["$stats.points", 0] }, 0] }, pendingPoints: { $ifNull: [{ $arrayElemAt: ["$stats.pendingPoints", 0] }, 0] }, submissionCount: { $ifNull: [{ $arrayElemAt: ["$stats.submissionCount", 0] }, 0] } } },
   ]);
   res.json(users.map(({ _id, ...user }) => ({ id: String(_id), ...user })));
 });
@@ -133,7 +137,7 @@ app.get("/api/admin/submissions", requireAdmin, async (_req, res) => {
         password = "(cannot decrypt — ENCRYPTION_KEY changed?)";
       }
       return {
-        id: String(d._id),
+        ...publicSubmission(d),
         name: d.name,
         submittedBy: d.userId?.email || "",
         email: d.email,
@@ -143,6 +147,21 @@ app.get("/api/admin/submissions", requireAdmin, async (_req, res) => {
       };
     })
   );
+});
+
+app.post("/api/admin/submissions/:id/approve", requireAdmin, async (req, res) => {
+  // One atomic transition, so retries and simultaneous approvals never award extra points.
+  let submission = await Submission.findOneAndUpdate(
+    { _id: req.params.id, userId: { $type: "objectId" }, status: { $ne: "approved" } },
+    { $set: { status: "approved", pointsAwarded: POINTS_PER_SUBMISSION, approvedAt: new Date(), approvedBy: req.user?._id || null } },
+    { returnDocument: "after", runValidators: true }
+  ).lean();
+  if (!submission) {
+    submission = await Submission.findById(req.params.id).lean();
+    if (!submission) return res.status(404).json({ error: "জমাটি পাওয়া যায়নি" });
+    if (!submission.userId) return res.status(400).json({ error: "এই পুরোনো জমার সাথে কোনো ব্যবহারকারী যুক্ত নেই" });
+  }
+  res.json({ ok: true, submission: publicSubmission(submission) });
 });
 
 app.delete("/api/admin/submissions/:id", requireAdmin, async (req, res) => {
