@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { Redemption, Submission, User } from "./models.js";
-import { submissionTotals } from "./submissions.js";
+import { referralTotals, submissionTotals } from "./submissions.js";
 
 export const MIN_REDEMPTION_POINTS = 100;
 
@@ -23,8 +23,17 @@ export async function lockWallet(userId, session) {
 }
 
 export async function earnedPoints(userId, session) {
-  const [stats] = await Submission.aggregate([{ $match: { userId } }, submissionTotals]).session(session);
-  return stats?.points || 0;
+  // Sequential: operations sharing a transaction session must not run concurrently.
+  const [own] = await Submission.aggregate([{ $match: { userId } }, submissionTotals]).session(session);
+  const [referral] = await Submission.aggregate([{ $match: { referrerId: userId } }, referralTotals]).session(session);
+  return (own?.points || 0) + (referral?.points || 0);
+}
+
+/** Throws if taking `points` back from the user would leave less than they already withdrew. */
+export async function assertCanRevoke(userId, points, session, message) {
+  if (!userId || !points) return;
+  const user = await lockWallet(userId, session);
+  if ((await earnedPoints(userId, session)) - points < (user?.redeemedPoints || 0)) throw requestError(409, message);
 }
 
 export async function redeemPoints(userId, points, note, paymentMethod, accountNumber) {

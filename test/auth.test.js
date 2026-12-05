@@ -110,17 +110,17 @@ test("authentication, submission ownership, points and admin permissions", async
     assert.equal(races.find((r) => r.status === 201).data.submission.status, "pending");
     assert.equal(races.find((r) => r.status === 201).data.pointsAwarded, 0);
     assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 0);
-    assert.equal((await request("/api/auth/me", { cookie })).data.user.pendingPoints, 25);
+    assert.equal((await request("/api/auth/me", { cookie })).data.user.pendingPoints, 20);
     assert.equal((await submission(cookie, "second@example.com")).status, 201);
     const history = await request("/api/me/submissions", { cookie });
     assert.equal(history.data.length, 2);
     assert.equal(history.data[0].pointsAwarded, 0);
-    assert.equal(history.data[0].pendingPoints, 25);
+    assert.equal(history.data[0].pendingPoints, 20);
     assert.equal(history.data[0].status, "pending");
     assert.equal("passwordEnc" in history.data[0], false);
     assert.equal("password" in history.data[0], false);
     assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 0);
-    assert.equal((await request("/api/auth/me", { cookie })).data.user.pendingPoints, 50);
+    assert.equal((await request("/api/auth/me", { cookie })).data.user.pendingPoints, 40);
 
     const other = await signup("other@example.com");
     assert.deepEqual((await request("/api/me/submissions", { cookie: other.cookie })).data, []);
@@ -140,7 +140,7 @@ test("authentication, submission ownership, points and admin permissions", async
     assert.equal(users.status, 200);
     assert.equal(users.data.length, 3);
     assert.equal(users.data.find((u) => u.id === first.data.user.id).points, 0);
-    assert.equal(users.data.find((u) => u.id === first.data.user.id).pendingPoints, 50);
+    assert.equal(users.data.find((u) => u.id === first.data.user.id).pendingPoints, 40);
     assert.equal(users.data.some((u) => "passwordHash" in u), false);
     assert.equal((await request("/api/admin/submissions/invalid/approve", { method: "POST", cookie: admin.cookie })).status, 400);
     assert.equal((await request(`/api/admin/submissions/${new mongoose.Types.ObjectId()}/approve`, { method: "POST", cookie: admin.cookie })).status, 404);
@@ -148,28 +148,28 @@ test("authentication, submission ownership, points and admin permissions", async
       request(approvalPath, { method: "POST", cookie: admin.cookie }),
       request(approvalPath, { method: "POST", cookie: admin.cookie }),
     ]);
-    assert.ok(approvals.every((r) => r.status === 200 && r.data.submission.pointsAwarded === 25));
+    assert.ok(approvals.every((r) => r.status === 200 && r.data.submission.pointsAwarded === 20));
     const approvedDoc = await Submission.findById(history.data[0].id).lean();
     assert.equal(String(approvedDoc.approvedBy), admin.data.user.id);
     assert.ok(approvedDoc.approvedAt);
-    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 25);
-    assert.equal((await request("/api/auth/me", { cookie })).data.user.pendingPoints, 25);
+    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 20);
+    assert.equal((await request("/api/auth/me", { cookie })).data.user.pendingPoints, 20);
     const approvedHistory = await request("/api/me/submissions", { cookie });
     assert.equal(approvedHistory.data.find((row) => row.id === history.data[0].id).status, "approved");
     await request(approvalPath, { method: "POST", cookie: admin.cookie });
     assert.equal((await Submission.findById(history.data[0].id).lean()).approvedAt.toISOString(), approvedDoc.approvedAt.toISOString());
-    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 25);
+    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 20);
     await request(`/api/admin/submissions/${history.data[1].id}/approve`, { method: "POST", cookie: admin.cookie });
-    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 50);
+    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 40);
     assert.equal((await request("/api/auth/me", { cookie })).data.user.pendingPoints, 0);
     const updatedUsers = await request("/api/admin/users", { cookie: admin.cookie });
-    assert.equal(updatedUsers.data.find((u) => u.id === first.data.user.id).points, 50);
+    assert.equal(updatedUsers.data.find((u) => u.id === first.data.user.id).points, 40);
     assert.equal(updatedUsers.data.find((u) => u.id === first.data.user.id).pendingPoints, 0);
 
     // A previously credited entry without an approval must also wait for review.
     const oldEntry = await Submission.collection.insertOne({ userId: new mongoose.Types.ObjectId(first.data.user.id), name: "Old", email: "old@example.com", passwordEnc: encrypt("old-password"), pointsAwarded: 25, createdAt: new Date() });
-    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 50);
-    assert.equal((await request("/api/auth/me", { cookie })).data.user.pendingPoints, 25);
+    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 40);
+    assert.equal((await request("/api/auth/me", { cookie })).data.user.pendingPoints, 20);
     const oldHistory = (await request("/api/me/submissions", { cookie })).data.find((row) => row.email === "old@example.com");
     assert.equal(oldHistory.status, "pending");
     assert.equal(oldHistory.pointsAwarded, 0);
@@ -181,7 +181,7 @@ test("authentication, submission ownership, points and admin permissions", async
     assert.equal((await request(`/api/admin/submissions/${all.data.find((r) => r.email === "legacy@example.com").id}/approve`, { method: "POST", cookie: admin.cookie })).status, 400);
     assert.equal((await request("/api/me/submissions", { cookie })).data.length, 2);
     assert.equal((await request(`/api/admin/submissions/${history.data[0].id}`, { method: "DELETE", cookie: admin.cookie })).status, 200);
-    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 25);
+    assert.equal((await request("/api/auth/me", { cookie })).data.user.points, 20);
     assert.equal((await request("/api/auth/logout", { method: "POST", cookie })).status, 200);
     assert.equal((await request("/api/auth/me", { cookie })).status, 401);
     assert.equal((await request("/api/config", { cookie })).status, 401);

@@ -25,6 +25,9 @@ const submissionSchema = new mongoose.Schema(
     rejectionReason: { type: String, default: "", maxlength: 300 },
     rejectedAt: { type: Date, default: null },
     rejectedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    // Who referred the submitter (copied at submit time) and what they earned on approval
+    referrerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
+    referralPoints: { type: Number, default: 0 },
     name: { type: String, default: "" },
     email: { type: String, required: true, lowercase: true, trim: true, index: true },
     // AES-256-GCM encrypted, never returned by public endpoints
@@ -45,6 +48,9 @@ const userSchema = new mongoose.Schema({
   role: { type: String, enum: ["user", "admin"], default: "user" },
   redeemedPoints: { type: Number, default: 0, min: 0 },
   walletRevision: { type: Number, default: 0 },
+  // Personal referral code (created on demand) and the user whose link they signed up with
+  referralCode: { type: String, unique: true, sparse: true },
+  referredBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
 }, { timestamps: true });
 
 const redemptionSchema = new mongoose.Schema({

@@ -2,7 +2,7 @@ import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash } fr
 import { promisify } from "node:util";
 import { Session, User, Submission } from "./models.js";
 import { config } from "./config.js";
-import { submissionTotals } from "./submissions.js";
+import { referralTotals, submissionTotals } from "./submissions.js";
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = "mailmoney_session";
@@ -63,13 +63,15 @@ export async function requireUser(req, res, next) {
 export async function publicUser(user) {
   // Read the current wallet; request authentication may predate a redemption.
   const wallet = await User.findById(user._id).select("redeemedPoints").lean();
-  const [stats] = await Submission.aggregate([
-    { $match: { userId: user._id } },
-    submissionTotals,
+  const [[stats], [referral]] = await Promise.all([
+    Submission.aggregate([{ $match: { userId: user._id } }, submissionTotals]),
+    Submission.aggregate([{ $match: { referrerId: user._id } }, referralTotals]),
   ]);
+  const earned = (stats?.points || 0) + (referral?.points || 0);
   return { id: String(user._id), name: user.name, email: user.email, role: user.role,
-    createdAt: user.createdAt, points: (stats?.points || 0) - (wallet?.redeemedPoints || 0), earnedPoints: stats?.points || 0,
-    redeemedPoints: wallet?.redeemedPoints || 0, pendingPoints: stats?.pendingPoints || 0, submissionCount: stats?.submissionCount || 0 };
+    createdAt: user.createdAt, points: earned - (wallet?.redeemedPoints || 0), earnedPoints: earned,
+    redeemedPoints: wallet?.redeemedPoints || 0, pendingPoints: (stats?.pendingPoints || 0) + (referral?.pendingPoints || 0),
+    submissionCount: stats?.submissionCount || 0, referralPoints: referral?.points || 0, referralPendingPoints: referral?.pendingPoints || 0 };
 }
 
 export function rateLimiter(max, windowMs) {

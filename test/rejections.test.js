@@ -33,7 +33,7 @@ test("admin can disapprove submissions with an optional reason, and owners can r
     const first = await submit(employee.cookie);
     assert.equal(first.status, 201);
     const id = first.data.submission.id;
-    assert.equal((await me()).pendingPoints, 25);
+    assert.equal((await me()).pendingPoints, 20);
 
     assert.equal((await reject(id, { reason: "x" }, employee.cookie)).status, 403, "only admins may reject");
     assert.equal((await reject(id, { reason: "x".repeat(301) })).status, 400);
@@ -48,7 +48,7 @@ test("admin can disapprove submissions with an optional reason, and owners can r
 
     // Approved -> rejected removes the credit, with a reason
     assert.equal((await request(`/api/admin/submissions/${id}/approve`, { method: "POST", cookie: admin.cookie })).status, 200);
-    assert.equal((await me()).points, 25);
+    assert.equal((await me()).points, 20);
     const reasoned = await reject(id, { reason: "  ভুল পাসওয়ার্ড  " });
     assert.equal(reasoned.data.submission.rejectionReason, "ভুল পাসওয়ার্ড");
     assert.equal((await me()).points, 0);
@@ -63,13 +63,13 @@ test("admin can disapprove submissions with an optional reason, and owners can r
     assert.equal(again.data.submission.id, id);
     assert.equal(again.data.submission.status, "pending");
     assert.equal(again.data.submission.rejectionReason, "");
-    assert.equal((await me()).pendingPoints, 25);
+    assert.equal((await me()).pendingPoints, 20);
     assert.equal(await Submission.countDocuments({ email: "worker@example.com" }), 1);
     const adminRow = (await request("/api/admin/submissions", { cookie: admin.cookie })).data.find((row) => row.id === id);
     assert.equal(adminRow.password, "fixed-password");
 
     // Rejecting an approved entry whose money was withdrawn would make the balance negative
-    for (let index = 0; index < 4; index++) {
+    for (let index = 0; index < 5; index++) {
       const created = await request("/api/submissions", { method: "POST", cookie: employee.cookie, body: { email: `paid-${index}@example.com`, password: "paid-password" } });
       await request(`/api/admin/submissions/${created.data.submission.id}/approve`, { method: "POST", cookie: admin.cookie });
     }

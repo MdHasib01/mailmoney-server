@@ -38,7 +38,7 @@ test("redemptions enforce minimum, ownership, atomic balances, refunds and admin
     assert.equal((await redeem(100, { note: { invalid: true } })).status, 400);
     assert.equal((await redeem(100, { note: "x".repeat(501) })).status, 400);
     const owner = new mongoose.Types.ObjectId(employee.data.user.id);
-    const submissions = await Submission.create(Array.from({ length: 4 }, (_, index) => ({
+    const submissions = await Submission.create(Array.from({ length: 5 }, (_, index) => ({
       userId: owner, email: `wallet-${index}@example.com`, passwordEnc: encrypt("fixture-password"), status: "pending",
     })));
     assert.equal((await balance()).pendingPoints, 100);
