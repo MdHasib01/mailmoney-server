@@ -6,7 +6,7 @@ import { Otp, Submission, User, Redemption } from "./models.js";
 import { encrypt, decrypt, safeEqual } from "./crypto.js";
 import { watcherStatus, toPublicOtp } from "./mailWatcher.js";
 import { EMAIL_RE, normalizeEmail, hashPassword, verifyPassword, createSession, logout, requireUser, publicUser, rateLimiter } from "./auth.js";
-import { POINTS_PER_SUBMISSION, publicSubmission, submissionTotals } from "./submissions.js";
+import { POINTS_PER_SUBMISSION, REJECTION_REASON_MAX, publicSubmission, submissionTotals } from "./submissions.js";
 import { earnedPoints, lockWallet, publicRedemption, redeemPoints, requestError, reviewRedemption } from "./redemptions.js";
 
 export const app = express();
@@ -49,7 +49,7 @@ app.post("/api/auth/login", authLimit, async (req, res) => {
 app.post("/api/auth/logout", logout);
 app.get("/api/auth/me", requireUser, async (req, res) => res.json({ user: await publicUser(req.user) }));
 app.get("/api/me/submissions", requireUser, async (req, res) => {
-  const docs = await Submission.find({ userId: req.user._id }).sort({ createdAt: -1 }).select("userId email recoveryEmail pointsAwarded status approvedAt createdAt").lean();
+  const docs = await Submission.find({ userId: req.user._id }).sort({ createdAt: -1 }).select("userId email recoveryEmail pointsAwarded status approvedAt rejectionReason rejectedAt createdAt").lean();
   res.json(docs.map(publicSubmission));
 });
 
@@ -100,7 +100,7 @@ app.post("/api/submissions", requireUser, rateLimiter(10, 10 * 60_000), async (r
   if ((req.body?.recoveryEmail != null && typeof req.body.recoveryEmail !== "string") || (recoveryEmail && !recoveryEmails.includes(recoveryEmail)))
     return res.status(400).json({ error: "রিকভারি ইমেইল তালিকা থেকে বেছে নিন" });
 
-  const submission = await Submission.create({
+  const fields = {
     userId: req.user._id,
     pointsAwarded: 0,
     status: "pending",
@@ -109,7 +109,14 @@ app.post("/api/submissions", requireUser, rateLimiter(10, 10 * 60_000), async (r
     passwordEnc: encrypt(password),
     recoveryEmail,
     ip: req.ip,
-  });
+  };
+  // A disapproved entry (e.g. wrong password) can be fixed by its owner: it goes back to review.
+  const submission =
+    (await Submission.findOneAndUpdate(
+      { userId: req.user._id, email, status: "rejected" },
+      { $set: { ...fields, approvedAt: null, approvedBy: null, rejectionReason: "", rejectedAt: null, rejectedBy: null } },
+      { returnDocument: "after" }
+    )) || (await Submission.create(fields));
   res.status(201).json({ ok: true, pointsAwarded: 0, pendingPoints: POINTS_PER_SUBMISSION, submission: publicSubmission(submission), user: await publicUser(req.user) });
 });
 
@@ -170,8 +177,35 @@ app.post("/api/admin/submissions/:id/approve", requireAdmin, async (req, res) =>
       doc.pointsAwarded = POINTS_PER_SUBMISSION;
       doc.approvedAt = new Date();
       doc.approvedBy = req.user?._id || null;
+      doc.rejectionReason = "";
+      doc.rejectedAt = null;
+      doc.rejectedBy = null;
       await doc.save({ session });
     }
+    return doc;
+  });
+  res.json({ ok: true, submission: publicSubmission(submission) });
+});
+
+app.post("/api/admin/submissions/:id/reject", requireAdmin, async (req, res) => {
+  const reason = req.body?.reason ?? "";
+  if (typeof reason !== "string" || reason.trim().length > REJECTION_REASON_MAX)
+    throw requestError(400, "কারণ সর্বোচ্চ ৩০০ অক্ষরের হতে পারে");
+  const submission = await mongoose.connection.transaction(async (session) => {
+    const doc = await Submission.findById(req.params.id).session(session);
+    if (!doc) throw requestError(404, "জমাটি পাওয়া যায়নি");
+    if (!doc.userId) throw requestError(400, "এই পুরোনো জমার সাথে কোনো ব্যবহারকারী যুক্ত নেই");
+    const user = await lockWallet(doc.userId, session);
+    if (doc.status === "approved" && (await earnedPoints(doc.userId, session)) - doc.pointsAwarded < (user?.redeemedPoints || 0))
+      throw requestError(409, "এই জমার টাকা উত্তোলন করা হয়েছে। বাতিল করলে ব্যালেন্স ঋণাত্মক হবে।");
+    doc.status = "rejected";
+    doc.pointsAwarded = 0;
+    doc.approvedAt = null;
+    doc.approvedBy = null;
+    doc.rejectionReason = reason.trim();
+    doc.rejectedAt = new Date();
+    doc.rejectedBy = req.user?._id || null;
+    await doc.save({ session });
     return doc;
   });
   res.json({ ok: true, submission: publicSubmission(submission) });

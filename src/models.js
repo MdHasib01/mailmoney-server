@@ -18,9 +18,13 @@ const submissionSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", index: true },
     pointsAwarded: { type: Number, default: 0 },
-    status: { type: String, enum: ["pending", "approved"], default: "pending" },
+    status: { type: String, enum: ["pending", "approved", "rejected"], default: "pending" },
     approvedAt: { type: Date, default: null },
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    // Optional reason shown to the submitter when an admin disapproves the entry
+    rejectionReason: { type: String, default: "", maxlength: 300 },
+    rejectedAt: { type: Date, default: null },
+    rejectedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     name: { type: String, default: "" },
     email: { type: String, required: true, lowercase: true, trim: true, index: true },
     // AES-256-GCM encrypted, never returned by public endpoints
